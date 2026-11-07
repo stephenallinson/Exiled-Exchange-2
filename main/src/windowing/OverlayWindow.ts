@@ -7,6 +7,14 @@ import {
 import type { ServerEvents } from "../server";
 import type { Logger } from "../RemoteLogger";
 import type { GameWindow } from "./GameWindow";
+import { isWaylandMode } from "../wayland/WaylandBridge";
+
+// Compositor rules match on this title (see /wayland/qtile).
+export const WAYLAND_OVERLAY_TITLE = "Exiled Exchange 2 Overlay";
+
+// Ignore blur right after showing: the compositor may hand focus around
+// while it maps the window.
+const WAYLAND_BLUR_GRACE_MS = 300;
 
 export class OverlayWindow {
   public isInteractable = false;
@@ -16,6 +24,7 @@ export class OverlayWindow {
   private isOverlayKeyUsed = false;
   private shouldShowOverlay = true;
   private hideOverlayOnBlur = false;
+  private waylandShownAt = 0;
 
   constructor(
     private server: ServerEvents,
@@ -42,7 +51,19 @@ export class OverlayWindow {
 
     this.window = new BrowserWindow({
       icon: path.join(__dirname, process.env.STATIC!, "icon.png"),
-      ...OVERLAY_WINDOW_OPTS,
+      ...(isWaylandMode
+        ? {
+            // A normal toplevel that the compositor floats over the game.
+            // It is only mapped while the overlay is in use, so it never
+            // needs click-through.
+            title: WAYLAND_OVERLAY_TITLE,
+            frame: false,
+            show: false,
+            transparent: true,
+            skipTaskbar: true,
+            hasShadow: false,
+          }
+        : OVERLAY_WINDOW_OPTS),
       width: 800,
       height: 600,
       webPreferences: {
@@ -51,6 +72,19 @@ export class OverlayWindow {
         spellcheck: false,
       },
     });
+
+    if (isWaylandMode) {
+      // keep the title stable for compositor rules
+      this.window.on("page-title-updated", (e) => {
+        e.preventDefault();
+      });
+      // focus moved elsewhere (other window, other monitor): close
+      this.window.on("blur", () => {
+        if (Date.now() - this.waylandShownAt > WAYLAND_BLUR_GRACE_MS) {
+          this.assertGameActive();
+        }
+      });
+    }
 
     this.window.setMenu(
       Menu.buildFromTemplate([
@@ -95,6 +129,12 @@ export class OverlayWindow {
     if (!this.isInteractable) {
       this.isInteractable = true;
 
+      if (isWaylandMode) {
+        this.showWaylandOverlay();
+        this.poeWindow.isActive = false;
+        return;
+      }
+
       this.onOverlayActive();
 
       OverlayController.activateOverlay();
@@ -105,12 +145,27 @@ export class OverlayWindow {
   assertGameActive = () => {
     if (this.isInteractable) {
       this.isInteractable = false;
+
+      if (isWaylandMode) {
+        // Unmapping hands focus back to the previous window (the game).
+        this.window?.hide();
+        this.poeWindow.isActive = true;
+        return;
+      }
+
       OverlayController.focusTarget();
       this.poeWindow.isActive = true;
 
       this.onGameActive();
     }
   };
+
+  private showWaylandOverlay() {
+    if (!this.window) return;
+    this.waylandShownAt = Date.now();
+    this.window.show();
+    this.window.focus();
+  }
 
   toggleActiveState = () => {
     this.isOverlayKeyUsed = true;
@@ -206,6 +261,8 @@ export class OverlayWindow {
   };
 
   private syncWindowVisibility() {
+    // Wayland: visibility follows isInteractable only (assert* above).
+    if (isWaylandMode) return;
     if (!this.window || !this.hideOverlayOnBlur) return;
 
     if (

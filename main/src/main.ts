@@ -16,6 +16,7 @@ import { GameLogWatcher } from "./host-files/GameLogWatcher";
 import { HttpProxy } from "./proxy";
 import { installExtension, VUEJS_DEVTOOLS } from "electron-devtools-installer";
 import { FileWriter } from "./host-files/FileWriter";
+import { isWaylandMode, WaylandBridge } from "./wayland/WaylandBridge";
 
 if (!app.requestSingleInstanceLock()) {
   app.exit();
@@ -124,9 +125,21 @@ let tray: AppTray;
             fileWriter.restart(cfg.libraryAlpha, cfg.libraryOutputPath);
           },
         );
-        uIOhook.start();
-        console.log("uIOhook started");
+        let waylandBridge: WaylandBridge | undefined;
+        if (isWaylandMode) {
+          // uiohook only sees X11 input; the compositor sends us item text.
+          waylandBridge = new WaylandBridge(server, logger);
+          waylandBridge.onItemText((e) => {
+            shortcuts.handleExternalItemText(e);
+          });
+          app.on("will-quit", () => waylandBridge?.removeInfoFile());
+          logger.write("info [Wayland] Native Wayland mode");
+        } else {
+          uIOhook.start();
+          console.log("uIOhook started");
+        }
         const port = await startServer(appUpdater, logger);
+        waylandBridge?.writeInfoFile(port);
         // TODO: move up (currently crashes)
         logger.write(`info ${os.type()} ${os.release} / v${app.getVersion()}`);
         overlay.loadAppPage(port);

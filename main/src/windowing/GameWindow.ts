@@ -1,12 +1,15 @@
 import type { BrowserWindow } from "electron";
 import { EventEmitter } from "events";
 import { OverlayController, AttachEvent } from "electron-overlay-window";
+import { isWaylandMode } from "../wayland/WaylandBridge";
 
 export interface GameWindow {
   on: (event: "active-change", listener: (isActive: boolean) => void) => this;
 }
 export class GameWindow extends EventEmitter {
-  private _isActive = false;
+  // Wayland: we cannot observe the game window, so assume it has focus
+  // whenever the overlay does not.
+  private _isActive = isWaylandMode;
   private _isTracking = false;
 
   get bounds() {
@@ -31,6 +34,8 @@ export class GameWindow extends EventEmitter {
   }
 
   attach(window: BrowserWindow | undefined, title: string) {
+    // X11-only native module; the compositor places our window instead.
+    if (isWaylandMode) return;
     if (!this._isTracking) {
       OverlayController.events.on("focus", () => {
         this.isActive = true;

@@ -15,6 +15,7 @@ import type { OverlayWindow } from "../windowing/OverlayWindow";
 import type { GameWindow } from "../windowing/GameWindow";
 import type { GameConfig } from "../host-files/GameConfig";
 import type { ServerEvents } from "../server";
+import { isWaylandMode, type ExternalItemText } from "../wayland/WaylandBridge";
 
 type UiohookKeyT = keyof typeof UiohookKey;
 const UiohookToName = Object.fromEntries(
@@ -163,7 +164,29 @@ export class Shortcuts {
     );
   }
 
+  // Wayland: the compositor grabs the hotkey, copies the item and sends the
+  // text here. Same result as the "copy-item" action below.
+  handleExternalItemText(e: ExternalItemText) {
+    if (this.logKeys) {
+      this.logger.write(`debug [Wayland] Item text for "${e.target}"`);
+    }
+    this.areaTracker.removeListeners();
+    this.server.sendEventTo("last-active", {
+      name: "MAIN->CLIENT::item-text",
+      payload: {
+        target: e.target,
+        clipboard: e.text,
+        position: { x: e.x, y: e.y },
+        focusOverlay: e.focusOverlay,
+      },
+    });
+    this.overlay.assertOverlayActive();
+  }
+
   private register() {
+    // Wayland: hotkeys are owned by the compositor (globalShortcut would go
+    // through the portal, which swallows the key or is missing entirely).
+    if (isWaylandMode) return;
     for (const entry of this.actions) {
       const isOk = globalShortcut.register(
         shortcutToElectron(entry.shortcut),
