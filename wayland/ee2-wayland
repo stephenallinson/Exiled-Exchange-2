@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Start the fork's build as a native Wayland client in --wayland mode.
+# Build first: see wayland/README.md.
+set -euo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+BIN="$HERE/../main/dist/linux-unpacked/exiled-exchange-2"
+[[ -x "$BIN" ]] || { echo "not built: $BIN (see wayland/README.md)" >&2; exit 1; }
+
+# --no-updates: the upstream auto-updater would replace this build
+exec "$BIN" --ozone-platform=wayland --wayland --no-updates "$@"

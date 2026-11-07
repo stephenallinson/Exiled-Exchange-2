@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Price check the PoE2 item under the cursor on native Wayland.
+
+Run by the compositor's hotkey while the game is focused:
+
+    ee2-pricecheck X Y [--focus] [--target price-check]
+
+X, Y: cursor position relative to the game's screen (the overlay covers it).
+
+1. put a marker on the clipboard so we can tell when the game has copied
+2. send Ctrl+Alt+C to the game through a virtual keyboard (keytap)
+3. poll wl-paste (data-control, works without focus) until the text changes
+4. restore whatever text was on the clipboard before
+5. POST the text to Exiled Exchange 2 running with --wayland
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "keytap"))
+from keytap import send_combo  # noqa: E402
+
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+INFO_FILE = RUNTIME / "ee2-wayland.json"
+LOG_FILE = RUNTIME / "ee2-pricecheck.log"
+POLL_S, POLL_LIMIT_S = 0.025, 1.5
+
+
+def log(msg: str) -> None:
+    with LOG_FILE.open("a") as f:
+        f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
+
+
+def notify(title: str, body: str = "") -> None:
+    subprocess.run(["notify-send", "-a", "EE2 Wayland", title, body], check=False)
+
+
+def paste() -> str | None:
+    r = subprocess.run(
+        ["wl-paste", "--no-newline", "--type", "text"], capture_output=True, text=True
+    )
+    return r.stdout if r.returncode == 0 else None
+
+
+def copy(text: str | None) -> None:
+    if text is None:
+        subprocess.run(["wl-copy", "--clear"], check=False)
+    else:
+        subprocess.run(["wl-copy"], input=text, text=True, check=False)
+
+
+def copy_item() -> str | None:
+    previous = paste()
+    marker = f"__EE2_WAYLAND_{time.time_ns()}"
+    copy(marker)
+
+    send_combo("ctrl+alt+c")  # PoE2 advanced item copy
+
+    text = None
+    deadline = time.monotonic() + POLL_LIMIT_S
+    while time.monotonic() < deadline:
+        time.sleep(POLL_S)
+        current = paste()
+        if current and current != marker:
+            text = current
+            break
+
+    copy(previous)
+    return text
+
+
+def send_to_ee2(text: str, x: int, y: int, target: str, focus: bool) -> bool:
+    try:
+        info = json.loads(INFO_FILE.read_text())
+    except (OSError, ValueError):
+        return False
+    body = json.dumps(
+        {"text": text, "x": x, "y": y, "target": target, "focusOverlay": focus}
+    ).encode()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{info['port']}/wayland/item-text",
+        data=body,
+        method="POST",
+        headers={"Content-Type": "application/json", "X-EE2-Token": info["token"]},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=2) as res:
+            return res.status == 204
+    except OSError as e:
+        log(f"POST failed: {e}")
+        return False
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("x", type=int)
+    ap.add_argument("y", type=int)
+    ap.add_argument("--focus", action="store_true", help="open in 'locked' mode")
+    ap.add_argument("--target", default="price-check")
+    args = ap.parse_args()
+
+    started = time.monotonic()
+    text = copy_item()
+    elapsed = int((time.monotonic() - started) * 1000)
+
+    if not text or "\n" not in text:
+        log(f"no item copied after {elapsed}ms (not hovering an item?)")
+        return 1
+
+    lines = text.splitlines()
+    name = " / ".join(lines[2:4])
+    if send_to_ee2(text, args.x, args.y, args.target, args.focus):
+        log(f"copied in {elapsed}ms, sent to EE2: {name}")
+    else:
+        log(f"copied in {elapsed}ms, EE2 not reachable: {name}")
+        notify("Exiled Exchange 2 isn't running (--wayland)", name)
+    return 0
+
+
+if __name__ == "__main__":
+    os._exit(main())  # skip pywayland GC teardown (segfaults on proxy cleanup)

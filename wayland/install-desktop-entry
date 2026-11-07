@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Add an app-menu entry for the native Wayland build (user-level, no root).
+# Run again after moving the repo. Remove with --uninstall.
+set -euo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+REPO="$(cd "$HERE/.." && pwd)"
+APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+FILE="$APPS/exiled-exchange-2-wayland.desktop"
+
+if [[ "${1:-}" == "--uninstall" ]]; then
+  rm -f "$FILE" && echo "removed $FILE"
+  exit 0
+fi
+
+mkdir -p "$APPS"
+cat >"$FILE" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Exiled Exchange 2 (Wayland)
+Comment=PoE2 price check, native Wayland mode (fork)
+Exec="$HERE/ee2-wayland"
+Icon=$REPO/main/build/icons/256x256.png
+Terminal=false
+Categories=Game;
+EOF
+update-desktop-database "$APPS" 2>/dev/null || true
+echo "installed $FILE"

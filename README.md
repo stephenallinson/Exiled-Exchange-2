@@ -9,6 +9,36 @@ Path of Exile 2 overlay program for price checking items, among many other loved
 
 Fork of [Awakened PoE Trade](https://github.com/SnosMe/awakened-poe-trade).
 
+> [!NOTE]
+> **This is an unofficial fork that adds a native Wayland mode.** It is not
+> affiliated with or supported by the upstream project. For normal use, get
+> Exiled Exchange 2 from the official links below.
+
+## Native Wayland mode (this fork)
+
+Upstream Exiled Exchange 2 depends on X11 for four things: global hotkeys,
+sending Ctrl+Alt+C to the game, reading the clipboard while unfocused, and
+placing its overlay over the game window. That works when both the game and
+EE2 run under XWayland, but not when PoE2 runs as a native Wayland client
+(Proton with `PROTON_ENABLE_WAYLAND=1`, needed for HDR). A normal Wayland
+client isn't allowed to do any of those four things.
+
+This fork moves those jobs to the compositor, which is allowed to do them,
+and leaves EE2 to do only what it is good at: parsing the item and showing
+prices.
+
+| Job | Upstream (X11) | This fork (`--wayland`) |
+|---|---|---|
+| Hotkey | uiohook / `globalShortcut` | compositor key binding, active only while PoE2 is focused |
+| Copy the item | uiohook fakes Ctrl+Alt+C | `wayland/keytap` virtual keyboard (`zwp_virtual_keyboard_v1`) |
+| Read the item | Electron clipboard | `wl-paste` (data-control protocol, works unfocused) |
+| Hand it to EE2 | in-process | `POST /wayland/item-text` on EE2's local server (token-protected) |
+| Show the overlay | `electron-overlay-window` (X11) | compositor rule floats the window titled `Exiled Exchange 2 Overlay` over the game |
+
+The price-check logic and the UI are unchanged. Currently tested on Qtile
+(Wayland) with price check only. Setup, build and compositor config are in
+[wayland/README.md](./wayland/README.md).
+
 The ONLY official download sites are <https://kvan7.github.io/Exiled-Exchange-2/download> or <https://github.com/Kvan7/Exiled-Exchange-2/releases>, any other locations are not official and may be malicious.
 
 ## Moving from POE1/Awakened PoE Trade
